@@ -12,6 +12,7 @@ from utils import (
     get_available_documents,
     get_file_size_mb,
     get_kb_analytics,
+    get_user_upload_dir,
     reset_database,
 )
 
@@ -196,6 +197,8 @@ def init_state():
 
     if "files_ingested" not in st.session_state:
         st.session_state.files_ingested = get_available_documents()
+    elif st.session_state.get("authenticated") and st.session_state.get("current_user"):
+        st.session_state.files_ingested = get_available_documents()
 
 
 def brand_lockup():
@@ -260,7 +263,7 @@ def _resolve_source_path(source_path):
     normalized = source_path.replace("\\", "/")
     if os.path.exists(normalized):
         return normalized
-    fallback = os.path.join(UPLOAD_DIR, os.path.basename(normalized))
+    fallback = os.path.join(get_user_upload_dir(), os.path.basename(normalized))
     if os.path.exists(fallback):
         return fallback
     return ""
@@ -347,9 +350,14 @@ def render_auth():
             password = st.text_input("Password", key="login_pwd", type="password", placeholder="Your password")
             if st.button("Access Workspace", type="primary", use_container_width=True):
                 if auth.verify_user(username.strip(), password):
+                    clean_user = username.strip()
                     st.session_state.authenticated = True
-                    st.session_state.current_user = username.strip()
+                    st.session_state.current_user = clean_user
                     st.session_state.current_view = "Dashboard"
+                    st.session_state.chat_history = []
+                    st.session_state.open_pdf = None
+                    st.session_state.active_quiz = []
+                    st.session_state.files_ingested = get_available_documents(clean_user)
                     st.rerun()
                 st.error("Invalid username or password.")
         with register:
@@ -422,6 +430,10 @@ def render_sidebar():
             st.session_state.authenticated = False
             st.session_state.current_user = None
             st.session_state.current_view = "Dashboard"
+            st.session_state.chat_history = []
+            st.session_state.open_pdf = None
+            st.session_state.active_quiz = []
+            st.session_state.files_ingested = []
             st.rerun()
 
 
@@ -708,7 +720,7 @@ def render_where_learned():
                 unsafe_allow_html=True
             )
             # Inline preview if PDF
-            file_path = os.path.join(UPLOAD_DIR, doc_name)
+            file_path = os.path.join(get_user_upload_dir(), doc_name)
             if doc_name.lower().endswith(".pdf") and os.path.exists(file_path) and isinstance(page_num, int):
                 if st.checkbox(f"Preview {doc_name} — Page {page_num}", key=f"preview_loc_{run_id}_{idx}"):
                     render_pdf_page(file_path, page_num - 1, f"{doc_name} (Page {page_num})")
@@ -1237,13 +1249,15 @@ def render_study_planner():
 
 def ingest_uploaded_files(uploaded_files, progress_area):
     from ingest import ingest_file
+    user_upload_dir = get_user_upload_dir()
+    os.makedirs(user_upload_dir, exist_ok=True)
     outcomes = []
     for uploaded_file in uploaded_files:
         safe_name = os.path.basename(uploaded_file.name)
         if safe_name in st.session_state.files_ingested:
             outcomes.append(("skipped", safe_name, "Already indexed"))
             continue
-        file_path = os.path.join(UPLOAD_DIR, safe_name)
+        file_path = os.path.join(user_upload_dir, safe_name)
         try:
             with open(file_path, "wb") as destination:
                 destination.write(uploaded_file.getbuffer())
@@ -1296,8 +1310,9 @@ def render_vault():
         if not st.session_state.files_ingested:
             st.markdown("<div class='empty-state' style='padding:2.2rem 1rem;'><div class='brain-visual' style='font-size:3rem;'>🧠</div><p>No indexed documents yet.</p></div>", unsafe_allow_html=True)
 
+        user_upload_dir = get_user_upload_dir()
         for name in list(st.session_state.files_ingested):
-            path = os.path.join(UPLOAD_DIR, name)
+            path = os.path.join(user_upload_dir, name)
             size = f"{get_file_size_mb(path):.2f} MB" if os.path.exists(path) else "File unavailable"
             row, view_action, action = st.columns([4.2, 1, 1])
             with row:

@@ -13,6 +13,8 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from PIL import Image
 
+from utils import get_user_db_dir
+
 DB_DIR = "db"
 UPLOAD_DIR = "uploads"
 INDEX_FILE = os.path.join(DB_DIR, "second_brain_index.json")
@@ -20,6 +22,10 @@ if os.name == "nt":
     _win_tesseract = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
     if os.path.exists(_win_tesseract):
         pytesseract.pytesseract.tesseract_cmd = _win_tesseract
+
+
+def _get_index_file():
+    return os.path.join(get_user_db_dir(), "second_brain_index.json")
 
 
 class LocalHashEmbeddings:
@@ -86,38 +92,45 @@ def _emit_progress(callback, stage, percentage):
         callback(stage, percentage)
 
 
-def _load_index():
-    if not os.path.exists(INDEX_FILE):
+def _load_index(username=None):
+    index_file_path = _get_index_file(username)
+    if not os.path.exists(index_file_path):
         return []
     try:
-        with open(INDEX_FILE, "r", encoding="utf-8") as index_file:
+        with open(index_file_path, "r", encoding="utf-8") as index_file:
             data = json.load(index_file)
         return data if isinstance(data, list) else []
     except (OSError, json.JSONDecodeError):
         return []
 
 
-def _save_index(records):
-    os.makedirs(DB_DIR, exist_ok=True)
-    descriptor, temporary_path = tempfile.mkstemp(prefix="second_brain_", suffix=".json", dir=DB_DIR)
+def _save_index(records, username=None):
+    db_dir = get_user_db_dir(username)
+    index_file_path = _get_index_file(username)
+    os.makedirs(db_dir, exist_ok=True)
+    descriptor, temporary_path = tempfile.mkstemp(prefix="second_brain_", suffix=".json", dir=db_dir)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as index_file:
             json.dump(records, index_file, ensure_ascii=False, separators=(",", ":"))
-        os.replace(temporary_path, INDEX_FILE)
+        os.replace(temporary_path, index_file_path)
     finally:
         if os.path.exists(temporary_path):
             os.remove(temporary_path)
 
 
-def remove_file_from_index(file_path):
-    records = _load_index()
-    _save_index([record for record in records if record.get("metadata", {}).get("source") != file_path])
+def remove_file_from_index(file_path, username=None):
+    target_name = os.path.basename(file_path.replace("\\", "/"))
+    records = _load_index(username)
+    _save_index([
+        record for record in records
+        if os.path.basename(record.get("metadata", {}).get("source", "").replace("\\", "/")) != target_name
+    ], username=username)
 
 
-def get_indexed_file_names():
+def get_indexed_file_names(username=None):
     return sorted({
         os.path.basename(record["metadata"]["source"])
-        for record in _load_index()
+        for record in _load_index(username)
         if record.get("metadata", {}).get("source")
     })
 
@@ -148,8 +161,9 @@ STOP_WORDS = {
 
 
 class LocalVectorStore:
-    def __init__(self):
+    def __init__(self, username=None):
         self.embeddings = LocalHashEmbeddings()
+        self.username = username
 
     def similarity_search(self, query, k=8, doc_filter=None):
         query_vector = self.embeddings.embed_query(query)
@@ -158,7 +172,7 @@ class LocalVectorStore:
             if w not in STOP_WORDS and len(w) > 1
         ]
         query_lower = query.lower()
-        records = _load_index()
+        records = _load_index(self.username)
 
         # Handle document filtering
         target_docs = None
@@ -238,7 +252,7 @@ class LocalVectorStore:
     def get_document_chunks(self, doc_name):
         """Retrieve all text chunks belonging to a specific document."""
         target = os.path.basename(doc_name).lower()
-        records = _load_index()
+        records = _load_index(self.username)
         docs = []
         for record in records:
             source = record.get("metadata", {}).get("source", "")
@@ -249,7 +263,7 @@ class LocalVectorStore:
 
     def get_indexed_documents_summary(self):
         """Return information about all indexed documents."""
-        records = _load_index()
+        records = _load_index(self.username)
         summary = {}
         for record in records:
             source = record.get("metadata", {}).get("source", "")
@@ -274,7 +288,7 @@ class LocalVectorStore:
         ]
 
 
-def ingest_file(file_path, progress_callback=None):
+def ingest_file(file_path, progress_callback=None, username=None):
     """Extract, embed, and persist a file without depending on Chroma services."""
     _emit_progress(progress_callback, "reading document", 12)
     documents = load_file(file_path)
@@ -287,7 +301,11 @@ def ingest_file(file_path, progress_callback=None):
 
     _emit_progress(progress_callback, "preparing local search index", 50)
     embeddings = LocalHashEmbeddings()
-    records = [record for record in _load_index() if record.get("metadata", {}).get("source") != file_path]
+    target_name = os.path.basename(file_path.replace("\\", "/"))
+    records = [
+        record for record in _load_index(username)
+        if os.path.basename(record.get("metadata", {}).get("source", "").replace("\\", "/")) != target_name
+    ]
     total_chunks, batch_size = len(chunks), 48
     for start in range(0, total_chunks, batch_size):
         batch = chunks[start:start + batch_size]
@@ -297,10 +315,10 @@ def ingest_file(file_path, progress_callback=None):
         _emit_progress(progress_callback, f"indexing {completed:,} of {total_chunks:,} knowledge chunks", 55 + int((completed / total_chunks) * 40))
 
     _emit_progress(progress_callback, "saving your local search index", 97)
-    _save_index(records)
+    _save_index(records, username=username)
     _emit_progress(progress_callback, "finalizing local index", 99)
     return total_chunks
 
 
-def get_vectorstore():
-    return LocalVectorStore()
+def get_vectorstore(username=None):
+    return LocalVectorStore(username=username)

@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 
 DB_DIR = "db"
@@ -6,44 +7,82 @@ UPLOAD_DIR = "uploads"
 
 ALLOWED_EXTENSIONS = [".pdf", ".docx", ".txt"]
 
+
+def get_active_username():
+    """Return the currently logged-in Streamlit username, or None outside Streamlit."""
+    try:
+        import streamlit as st
+        return st.session_state.get("current_user")
+    except Exception:
+        return None
+
+
+def _sanitize_username(username):
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", str(username).strip())
+
+
+def get_user_upload_dir(username=None):
+    """Return isolated upload directory for the active user."""
+    user = username if username is not None else get_active_username()
+    if user:
+        return os.path.join(UPLOAD_DIR, _sanitize_username(user))
+    return UPLOAD_DIR
+
+
+def get_user_db_dir(username=None):
+    """Return isolated vector index directory for the active user."""
+    user = username if username is not None else get_active_username()
+    if user:
+        return os.path.join(DB_DIR, _sanitize_username(user))
+    return DB_DIR
+
+
 def is_valid_file(filename):
     """Check karo file type supported hai ya nahi"""
     ext = os.path.splitext(filename)[1].lower()
     return ext in ALLOWED_EXTENSIONS
+
 
 def get_file_size_mb(file_path):
     """File size MB me return karo"""
     size_bytes = os.path.getsize(file_path)
     return round(size_bytes / (1024 * 1024), 2)
 
-def reset_database():
-    """
-    ChromaDB clear karo. Windows lock ki wajah se kuch files delete
-    nahi ho paayengi to unhe try/except se ignore karo.
-    """
-    if os.path.exists(DB_DIR):
+
+def reset_database(username=None):
+    """Clear the active user's local search index."""
+    db_dir = get_user_db_dir(username)
+    if os.path.exists(db_dir):
         try:
-            shutil.rmtree(DB_DIR)
+            shutil.rmtree(db_dir)
         except Exception:
             pass
-    os.makedirs(DB_DIR, exist_ok=True)
+    os.makedirs(db_dir, exist_ok=True)
     return True
 
-def clear_uploads():
-    """Uploaded files delete karo (db se alag, sirf raw files)"""
-    if os.path.exists(UPLOAD_DIR):
+
+def clear_uploads(username=None):
+    """Delete the active user's uploaded files."""
+    upload_dir = get_user_upload_dir(username)
+    if os.path.exists(upload_dir):
         try:
-            shutil.rmtree(UPLOAD_DIR)
+            shutil.rmtree(upload_dir)
         except Exception:
             pass
-    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    os.makedirs(upload_dir, exist_ok=True)
     return True
 
-def list_uploaded_files():
-    """Uploads folder me abhi kaunsi files hain"""
-    if not os.path.exists(UPLOAD_DIR):
+
+def list_uploaded_files(username=None):
+    """Return uploaded filenames for the active user."""
+    upload_dir = get_user_upload_dir(username)
+    if not os.path.exists(upload_dir):
         return []
-    return os.listdir(UPLOAD_DIR)
+    return [
+        f for f in os.listdir(upload_dir)
+        if os.path.isfile(os.path.join(upload_dir, f)) and not f.startswith(".")
+    ]
+
 
 def format_source_label(source_path, page):
     """Sources ko clean UI-friendly format me dikhao"""
@@ -52,12 +91,14 @@ def format_source_label(source_path, page):
         return f"{filename} — Page {int(page) + 1}"
     return filename
 
-def get_kb_analytics():
+
+def get_kb_analytics(username=None):
     """Return knowledge base stats for the dashboard"""
-    files = list_uploaded_files()
+    upload_dir = get_user_upload_dir(username)
+    files = list_uploaded_files(username)
     total_size = 0
     for f in files:
-        path = os.path.join(UPLOAD_DIR, f)
+        path = os.path.join(upload_dir, f)
         if os.path.isfile(path):
             total_size += get_file_size_mb(path)
 
@@ -72,12 +113,6 @@ def get_kb_analytics():
     }
 
 
-def get_available_documents():
-    """Return sorted list of uploaded documents."""
-    if not os.path.exists(UPLOAD_DIR):
-        return []
-    return sorted(
-        f for f in os.listdir(UPLOAD_DIR)
-        if os.path.isfile(os.path.join(UPLOAD_DIR, f)) and not f.startswith(".")
-    )
-
+def get_available_documents(username=None):
+    """Return sorted list of uploaded documents for the active user."""
+    return sorted(list_uploaded_files(username))
