@@ -16,7 +16,10 @@ from PIL import Image
 DB_DIR = "db"
 UPLOAD_DIR = "uploads"
 INDEX_FILE = os.path.join(DB_DIR, "second_brain_index.json")
-pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+if os.name == "nt":
+    _win_tesseract = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+    if os.path.exists(_win_tesseract):
+        pytesseract.pytesseract.tesseract_cmd = _win_tesseract
 
 
 class LocalHashEmbeddings:

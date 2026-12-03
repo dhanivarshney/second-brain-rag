@@ -101,7 +101,13 @@ Current question:
 def get_llm():
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        raise ValueError("GROQ_API_KEY is not set in the .env file.")
+        try:
+            import streamlit as st
+            api_key = st.secrets.get("GROQ_API_KEY")
+        except Exception:
+            api_key = None
+    if not api_key:
+        raise ValueError("GROQ_API_KEY is not set in .env or Streamlit secrets.")
     return Groq(api_key=api_key, http_client=httpx.Client(trust_env=False, timeout=50.0))
 
 
