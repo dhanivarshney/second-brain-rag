@@ -761,6 +761,8 @@ def extract_concept_graph(doc_name=None, focus_topic=None):
     vectordb = get_vectorstore()
     query = focus_topic if focus_topic else "key concepts, components, hierarchy, relationships"
     docs = retrieve_relevant_docs(vectordb, query, k=12, doc_filter=doc_name)
+    if not docs and doc_name:
+        docs = vectordb.get_document_chunks(doc_name)[:12]
     if not docs:
         return {"nodes": [], "edges": []}
 
@@ -794,13 +796,18 @@ Return ONLY valid JSON.
                 {"role": "user", "content": prompt}
             ],
             temperature=0.1,
-            max_tokens=1800,
+            max_tokens=3000,
         )
-        data = json.loads(_clean_json_str(response.choices[0].message.content))
-        return data if isinstance(data, dict) and "nodes" in data else {"nodes": [], "edges": []}
+        raw_content = response.choices[0].message.content
+        if not raw_content:
+            return {"nodes": [], "edges": [], "error": "Model returned empty output. Try again or narrow the focus topic."}
+        data = json.loads(_clean_json_str(raw_content))
+        if isinstance(data, dict) and data.get("nodes"):
+            return data
+        return {"nodes": [], "edges": [], "error": "No concept nodes returned by the model."}
     except Exception as e:
         print(f"Knowledge map extraction error: {e}")
-        return {"nodes": [], "edges": []}
+        return {"nodes": [], "edges": [], "error": str(e)}
 
 
 # ==================== FEATURE 10: STUDY PLANNER ====================

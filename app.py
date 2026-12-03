@@ -253,18 +253,33 @@ def render_pdf_document(file_path):
         st.error(f"Could not display this PDF: {error}")
 
 
+def _resolve_source_path(source_path):
+    """Resolve indexed source paths across Windows and Linux filesystems."""
+    if not source_path:
+        return ""
+    normalized = source_path.replace("\\", "/")
+    if os.path.exists(normalized):
+        return normalized
+    fallback = os.path.join(UPLOAD_DIR, os.path.basename(normalized))
+    if os.path.exists(fallback):
+        return fallback
+    return ""
+
+
 def render_searched_pages(source_details, key):
     """Show document pages cited for an answer with expandable preview."""
     source_details = [d for d in source_details if d.get("source")]
     if not source_details:
         return
     with st.expander(f"📚 Sources & Citations ({len(source_details)})", expanded=False):
-        pdf_pages = [
-            d for d in source_details
-            if d.get("source", "").lower().endswith(".pdf")
-            and isinstance(d.get("page"), int)
-            and os.path.exists(d.get("source", ""))
-        ]
+        pdf_pages = []
+        for d in source_details:
+            resolved = _resolve_source_path(d.get("source", ""))
+            if resolved.lower().endswith(".pdf") and isinstance(d.get("page"), int):
+                item = dict(d)
+                item["resolved_source"] = resolved
+                pdf_pages.append(item)
+
         if not pdf_pages:
             for detail in source_details:
                 st.write(f"• {detail.get('label', 'Document excerpt')}")
@@ -274,19 +289,19 @@ def render_searched_pages(source_details, key):
         selected_key = f"{key}_selected_page"
         cols = st.columns(min(3, len(pdf_pages)))
         for idx, detail in enumerate(pdf_pages):
-            page_id = f"{detail['source']}::{detail['page']}"
+            page_id = f"{detail['resolved_source']}::{detail['page']}"
             with cols[idx % len(cols)]:
                 if st.button(detail["label"], key=f"{key}_btn_{idx}", use_container_width=True):
-                    st.session_state[selected_key] = page_id
+                    st.session_state[selected_key] = None if st.session_state.get(selected_key) == page_id else page_id
 
         selected_id = st.session_state.get(selected_key)
-        selected = next((d for d in pdf_pages if f"{d['source']}::{d['page']}" == selected_id), None)
+        selected = next((d for d in pdf_pages if f"{d['resolved_source']}::{d['page']}" == selected_id), None)
         if selected:
             for quote in selected.get("evidence", []):
                 st.caption("Verbatim Quote Verified:")
                 st.code(quote, language=None)
             try:
-                render_pdf_page(selected["source"], selected["page"], selected["label"])
+                render_pdf_page(selected["resolved_source"], selected["page"], selected["label"])
             except Exception as e:
                 st.warning(f"Preview unavailable: {e}")
 
@@ -1076,7 +1091,10 @@ def render_knowledge_map():
         edges = graph_data.get("edges", [])
 
         if not nodes:
-            st.info("No concepts extracted. Please upload documents with rich textual content.")
+            if graph_data.get("error"):
+                st.error(f"Could not generate concept graph: {graph_data['error']}")
+            else:
+                st.info("No concepts extracted. Please upload documents with rich textual content.")
             return
 
         st.markdown(f"### 🌐 Extracted {len(nodes)} Concepts & {len(edges)} Relationships:")
@@ -1285,8 +1303,11 @@ def render_vault():
             with row:
                 st.markdown(f"<div class='file-row'><div class='file-name'>◫ &nbsp;{escape(name)}</div><div class='file-meta'>{size} · Ready for search</div></div>", unsafe_allow_html=True)
             with view_action:
-                if name.lower().endswith(".pdf") and st.button("View", key=f"view_{name}", help=f"Open {name} in the app"):
-                    st.session_state.open_pdf = None if st.session_state.get("open_pdf") == name else name
+                is_open = st.session_state.get("open_pdf") == name
+                btn_label = "Close" if is_open else "View"
+                if name.lower().endswith(".pdf") and st.button(btn_label, key=f"view_{name}", help=f"{'Close' if is_open else 'Open'} {name} in the app"):
+                    st.session_state.open_pdf = None if is_open else name
+                    st.rerun()
             with action:
                 if st.button("Remove", key=f"remove_{name}", help=f"Remove {name} from index"):
                     try:
@@ -1294,13 +1315,21 @@ def render_vault():
                         if os.path.exists(path):
                             os.remove(path)
                         st.session_state.files_ingested.remove(name)
+                        if st.session_state.get("open_pdf") == name:
+                            st.session_state.open_pdf = None
                         st.toast(f"Removed {name} from vault")
                         st.rerun()
                     except Exception as error:
                         st.error(f"Could not remove {name}: {error}")
 
             if st.session_state.get("open_pdf") == name and os.path.exists(path):
-                st.markdown(f"<div style='height:.6rem'></div><div class='eyebrow'>Document Viewer · {escape(name)}</div>", unsafe_allow_html=True)
+                head_col, close_col = st.columns([4, 1])
+                with head_col:
+                    st.markdown(f"<div style='height:.6rem'></div><div class='eyebrow'>Document Viewer · {escape(name)}</div>", unsafe_allow_html=True)
+                with close_col:
+                    if st.button("Minimize", key=f"minimize_{name}", use_container_width=True):
+                        st.session_state.open_pdf = None
+                        st.rerun()
                 render_pdf_document(path)
         st.markdown("</div>", unsafe_allow_html=True)
 
