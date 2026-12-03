@@ -24,8 +24,8 @@ if os.name == "nt":
         pytesseract.pytesseract.tesseract_cmd = _win_tesseract
 
 
-def _get_index_file():
-    return os.path.join(get_user_db_dir(), "second_brain_index.json")
+def _get_index_file(username=None):
+    return os.path.join(get_user_db_dir(username), "second_brain_index.json")
 
 
 class LocalHashEmbeddings:
