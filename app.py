@@ -1311,12 +1311,19 @@ def render_vault():
             st.markdown("<div class='empty-state' style='padding:2.2rem 1rem;'><div class='brain-visual' style='font-size:3rem;'>🧠</div><p>No indexed documents yet.</p></div>", unsafe_allow_html=True)
 
         user_upload_dir = get_user_upload_dir()
+        from ingest import get_vectorstore
+        chunk_map = {
+            item["name"]: item["chunks"]
+            for item in get_vectorstore().get_indexed_documents_summary()
+        }
         for name in list(st.session_state.files_ingested):
             path = os.path.join(user_upload_dir, name)
             size = f"{get_file_size_mb(path):.2f} MB" if os.path.exists(path) else "File unavailable"
+            chunks_n = chunk_map.get(name, 0)
+            chunk_label = f"{chunks_n} chunks · Ready for search" if chunks_n > 0 else "Not indexed (0 chunks)"
             row, view_action, action = st.columns([4.2, 1, 1])
             with row:
-                st.markdown(f"<div class='file-row'><div class='file-name'>◫ &nbsp;{escape(name)}</div><div class='file-meta'>{size} · Ready for search</div></div>", unsafe_allow_html=True)
+                st.markdown(f"<div class='file-row'><div class='file-name'>◫ &nbsp;{escape(name)}</div><div class='file-meta'>{size} · {chunk_label}</div></div>", unsafe_allow_html=True)
             with view_action:
                 is_open = st.session_state.get("open_pdf") == name
                 btn_label = "Close" if is_open else "View"

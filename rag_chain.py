@@ -322,9 +322,9 @@ def _answer_general(query, history_text, mode):
                 {"role": "user", "content": final_prompt},
             ],
             temperature=0.4,
-            max_tokens=1800,
+            max_tokens=3000,
         )
-        answer = response.choices[0].message.content.strip()
+        answer = (response.choices[0].message.content or "").strip()
     except Exception as error:
         return {
             "answer": f"Sorry, an error occurred while connecting to the model:\n\n{error}",
@@ -354,7 +354,7 @@ def ask_question(query, chat_history=None, k=RETRIEVAL_K, doc_filter=None, usern
         return _answer_general(query, history_text, mode)
 
     try:
-        vectordb = get_vectorstore()
+        vectordb = get_vectorstore(username=username)
         docs = retrieve_relevant_docs(vectordb, query, k=k, doc_filter=doc_filter)
     except Exception as error:
         print(f"Vector database error: {error}")
@@ -383,9 +383,9 @@ def ask_question(query, chat_history=None, k=RETRIEVAL_K, doc_filter=None, usern
                 {"role": "user", "content": final_prompt},
             ],
             temperature=0,
-            max_tokens=1800,
+            max_tokens=3000,
         )
-        answer = response.choices[0].message.content.strip()
+        answer = (response.choices[0].message.content or "").strip()
     except Exception as error:
         return {
             "answer": f"Sorry, an error occurred while connecting to the model:\n\n{error}",
