@@ -230,16 +230,44 @@ def get_source_details(docs):
     return details
 
 
-def format_chat_history(chat_history):
+def _prior_history(chat_history, current_query=None):
+    """Return prior chat turns, excluding the trailing duplicate of current_query."""
     if not chat_history:
+        return []
+    history = list(chat_history)
+    if (
+        current_query
+        and history
+        and history[-1].get("role") == "user"
+        and history[-1].get("content", "").strip() == current_query.strip()
+    ):
+        history = history[:-1]
+    return history[-12:]
+
+
+def format_chat_history(chat_history, current_query=None):
+    prior = _prior_history(chat_history, current_query=current_query)
+    if not prior:
         return ""
     parts = []
-    for message in chat_history[-6:]:
+    for message in prior:
         content = message.get("content", "").strip()
         if content:
             role = "User" if message.get("role") == "user" else "Assistant"
-            parts.append(f"{role}: {content[:300]}")
+            parts.append(f"{role}: {content[:800]}")
     return "\n".join(parts)
+
+
+def _build_chat_messages(system_prompt, chat_history, final_user_prompt, current_query=None):
+    """Build genuine multi-turn messages for the LLM while keeping grounding rules."""
+    messages = [{"role": "system", "content": system_prompt}]
+    for message in _prior_history(chat_history, current_query=current_query):
+        role = message.get("role")
+        content = message.get("content", "").strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content[:800]})
+    messages.append({"role": "user", "content": final_user_prompt})
+    return messages
 
 
 def _is_followup_query(query):
@@ -344,19 +372,22 @@ def parse_grounded_response(raw_answer, source_by_id):
 
 # ==================== FEATURE 1: ASK ACROSS ALL DOCUMENTS ====================
 
-def _answer_general(query, history_text, mode):
+def _answer_general(query, history_text, mode, chat_history=None):
     """Free-form answer from the model's own knowledge (no document grounding)."""
     final_prompt = PromptTemplate(
         input_variables=["history", "question"], template=GENERAL_PROMPT_TEMPLATE
     ).format(history=history_text, question=query)
+    messages = _build_chat_messages(
+        "You are a helpful, accurate general assistant. Answer from your own knowledge and remember the conversation.",
+        chat_history,
+        final_prompt,
+        current_query=query,
+    )
     try:
         client = get_llm()
         response = client.chat.completions.create(
             model=LLM_MODEL,
-            messages=[
-                {"role": "system", "content": "You are a helpful, accurate general assistant. Answer from your own knowledge."},
-                {"role": "user", "content": final_prompt},
-            ],
+            messages=messages,
             temperature=0.4,
             max_tokens=3000,
         )
@@ -384,10 +415,10 @@ def ask_question(query, chat_history=None, k=RETRIEVAL_K, doc_filter=None, usern
     if username:
         db_manager.log_activity(username, "question_asked", query[:100])
 
-    history_text = format_chat_history(chat_history)
+    history_text = format_chat_history(chat_history, current_query=query)
 
     if mode == MODE_GENERAL:
-        return _answer_general(query, history_text, mode)
+        return _answer_general(query, history_text, mode, chat_history=chat_history)
 
     try:
         search_query = _build_search_query(query, chat_history)
@@ -411,14 +442,17 @@ def ask_question(query, chat_history=None, k=RETRIEVAL_K, doc_filter=None, usern
         input_variables=["history", "context", "question"], template=PROMPT_TEMPLATE
     ).format(history=history_text, context=context, question=query)
 
+    messages = _build_chat_messages(
+        "Never use knowledge outside the supplied document excerpts. Use prior turns to understand follow-ups, and return valid JSON only.",
+        chat_history,
+        final_prompt,
+        current_query=query,
+    )
     try:
         client = get_llm()
         response = client.chat.completions.create(
             model=LLM_MODEL,
-            messages=[
-                {"role": "system", "content": "Never use knowledge outside the supplied document excerpts. Return valid JSON only."},
-                {"role": "user", "content": final_prompt},
-            ],
+            messages=messages,
             temperature=0,
             max_tokens=3000,
         )
