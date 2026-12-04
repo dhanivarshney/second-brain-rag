@@ -1098,57 +1098,205 @@ def render_knowledge_map():
     if st.button("Generate Concept Graph", type="primary"):
         with st.spinner("Extracting concepts and relationship ontology…"):
             graph_data = extract_concept_graph(doc_name=doc_filter, focus_topic=topic_focus.strip() or None)
+        st.session_state["last_knowledge_map"] = graph_data
 
-        nodes = graph_data.get("nodes", [])
-        edges = graph_data.get("edges", [])
+    graph_data = st.session_state.get("last_knowledge_map")
+    if not graph_data:
+        return
 
-        if not nodes:
-            if graph_data.get("error"):
-                st.error(f"Could not generate concept graph: {graph_data['error']}")
-            else:
-                st.info("No concepts extracted. Please upload documents with rich textual content.")
-            return
+    nodes = graph_data.get("nodes", [])
+    edges = graph_data.get("edges", [])
 
-        st.markdown(f"### 🌐 Extracted {len(nodes)} Concepts & {len(edges)} Relationships:")
+    if not nodes:
+        if graph_data.get("error"):
+            st.error(f"Could not generate concept graph: {graph_data['error']}")
+        else:
+            st.info("No concepts extracted. Please upload documents with rich textual content.")
+        return
 
-        # Build clean Mermaid diagram string
-        mermaid_lines = ["graph TD"]
-        # Add styling
-        mermaid_lines.append("classDef root fill:#1c3974,stroke:#70e5ff,stroke-width:2px,color:#fff;")
-        mermaid_lines.append("classDef branch fill:#10254c,stroke:#9194ff,stroke-width:1.5px,color:#fff;")
-        mermaid_lines.append("classDef leaf fill:#0c1933,stroke:#6688aa,stroke-width:1px,color:#dcecff;")
+    st.markdown(f"### 🌐 Extracted {len(nodes)} Concepts & {len(edges)} Relationships:")
 
-        clean_id_map = {}
-        for idx, node in enumerate(nodes):
-            safe_id = f"node_{idx}"
-            label = node.get("label", "").replace('"', '').replace("'", "")
-            category = node.get("category", "branch")
-            clean_id_map[node.get("id", safe_id)] = (safe_id, label, category)
+    # Build clean Mermaid diagram string with rounded nodes and zero SVG triangle fill bugs
+    mermaid_lines = [
+        "%%{init: {'theme': 'base', 'themeVariables': {'darkMode': true, 'background': '#091224', 'primaryColor': '#13264d', 'primaryTextColor': '#f0f7ff', 'primaryBorderColor': '#70e5ff', 'lineColor': '#70e5ff', 'secondaryColor': '#162044', 'tertiaryColor': '#0d1a33', 'edgeLabelBackground': '#0b1428', 'fontFamily': 'Inter, Segoe UI, sans-serif'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 42, 'rankSpacing': 58, 'padding': 16}}}%%",
+        "flowchart TD",
+        "classDef root fill:#1b3b7a,stroke:#70e5ff,stroke-width:2.5px,color:#ffffff,rx:12,ry:12;",
+        "classDef branch fill:#14244f,stroke:#a78bfa,stroke-width:1.8px,color:#eef4ff,rx:10,ry:10;",
+        "classDef leaf fill:#0c1933,stroke:#5da9e9,stroke-width:1.3px,color:#dcecff,rx:8,ry:8;",
+    ]
+
+    clean_id_map = {}
+    for idx, node in enumerate(nodes):
+        safe_id = f"node_{idx}"
+        raw_label = str(node.get("label", "")).replace('"', "").replace("'", "").replace("\n", " ").strip()
+        label = raw_label[:48] + ("…" if len(raw_label) > 48 else "")
+        category = node.get("category", "branch")
+        if category not in ("root", "branch", "leaf"):
+            category = "branch"
+        clean_id_map[node.get("id", safe_id)] = (safe_id, raw_label, category)
+        if category == "root":
+            mermaid_lines.append(f'{safe_id}(["{label}"]):::root')
+        else:
             mermaid_lines.append(f'{safe_id}["{label}"]:::{category}')
 
-        for edge in edges:
-            src = edge.get("source")
-            tgt = edge.get("target")
-            rel = edge.get("relationship", "relates_to").replace("_", " ")
-            if src in clean_id_map and tgt in clean_id_map:
-                src_id = clean_id_map[src][0]
-                tgt_id = clean_id_map[tgt][0]
-                mermaid_lines.append(f'{src_id} -->|{rel}| {tgt_id}')
+    for edge in edges:
+        src = edge.get("source")
+        tgt = edge.get("target")
+        rel = str(edge.get("relationship", "relates to")).replace("_", " ").replace('"', "").strip()
+        if src in clean_id_map and tgt in clean_id_map:
+            src_id = clean_id_map[src][0]
+            tgt_id = clean_id_map[tgt][0]
+            mermaid_lines.append(f'{src_id} -->|"{rel}"| {tgt_id}')
 
-        mermaid_code = "\n".join(mermaid_lines)
-        st.markdown(f"```mermaid\n{mermaid_code}\n```")
+    mermaid_code = "\n".join(mermaid_lines)
+    escaped_mermaid = escape(mermaid_code)
 
-        # Tabular details
-        with st.expander("View Concept & Relationship Table"):
-            t_col1, t_col2 = st.columns(2)
-            with t_col1:
-                st.markdown("**Identified Concepts:**")
-                for n in nodes:
-                    st.write(f"• **{n.get('label')}** ({n.get('category', 'concept')})")
-            with t_col2:
-                st.markdown("**Relationships:**")
-                for e in edges:
-                    st.write(f"• `{e.get('source')}` → *{e.get('relationship', '')}* → `{e.get('target')}`")
+    components.html(
+        f"""
+        <!doctype html>
+        <html>
+        <head>
+          <meta charset="utf-8" />
+          <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+          <style>
+            * {{ box-sizing: border-box; }}
+            body {{
+              margin: 0;
+              background: radial-gradient(circle at 50% 15%, rgba(28, 57, 116, 0.35), #070d1c 75%);
+              color: #e8f4ff;
+              font-family: Inter, Segoe UI, Arial, sans-serif;
+              border: 1px solid rgba(112, 229, 255, 0.22);
+              border-radius: 16px;
+              overflow: hidden;
+            }}
+            .toolbar {{
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              padding: 10px 14px;
+              background: rgba(11, 20, 40, 0.85);
+              border-bottom: 1px solid rgba(112, 229, 255, 0.16);
+              font-size: 12px;
+            }}
+            .legend {{
+              display: flex;
+              gap: 12px;
+              align-items: center;
+              color: #b7d2eb;
+            }}
+            .dot {{
+              display: inline-block;
+              width: 10px;
+              height: 10px;
+              border-radius: 50%;
+              margin-right: 5px;
+            }}
+            .controls button {{
+              background: rgba(112, 229, 255, 0.12);
+              color: #b7f5ff;
+              border: 1px solid rgba(112, 229, 255, 0.3);
+              border-radius: 8px;
+              padding: 4px 10px;
+              margin-left: 6px;
+              cursor: pointer;
+              font-size: 12px;
+            }}
+            .controls button:hover {{
+              background: rgba(112, 229, 255, 0.24);
+            }}
+            #viewport {{
+              width: 100%;
+              height: 540px;
+              overflow: auto;
+              display: flex;
+              justify-content: center;
+              align-items: flex-start;
+              padding: 20px;
+            }}
+            #graph-wrap {{
+              transform-origin: top center;
+              transition: transform 0.15s ease;
+            }}
+            /* CRITICAL: prevent SVG edge paths from rendering filled blue triangles */
+            svg .flowchart-link,
+            svg .edgePath path,
+            svg path.path {{
+              fill: none !important;
+              stroke: #70e5ff !important;
+              stroke-width: 2px !important;
+            }}
+            svg .marker,
+            svg marker path {{
+              fill: #70e5ff !important;
+              stroke: #70e5ff !important;
+            }}
+            svg .edgeLabel rect {{
+              fill: #0b1428 !important;
+              stroke: rgba(112, 229, 255, 0.25) !important;
+              rx: 6px;
+              ry: 6px;
+            }}
+            svg .edgeLabel span {{
+              color: #bfe8ff !important;
+              font-size: 11px !important;
+            }}
+          </style>
+        </head>
+        <body>
+          <div class="toolbar">
+            <div class="legend">
+              <span><span class="dot" style="background:#70e5ff;"></span>Core Concept</span>
+              <span><span class="dot" style="background:#a78bfa;"></span>Branch Topic</span>
+              <span><span class="dot" style="background:#5da9e9;"></span>Detail / Leaf</span>
+            </div>
+            <div class="controls">
+              <button onclick="zoom(0.15)">Zoom +</button>
+              <button onclick="zoom(-0.15)">Zoom -</button>
+              <button onclick="resetZoom()">Reset</button>
+            </div>
+          </div>
+          <div id="viewport">
+            <div id="graph-wrap">
+              <pre class="mermaid">{escaped_mermaid}</pre>
+            </div>
+          </div>
+          <script>
+            let scale = 1;
+            function zoom(delta) {{
+              scale = Math.min(2.2, Math.max(0.5, scale + delta));
+              document.getElementById('graph-wrap').style.transform = 'scale(' + scale + ')';
+            }}
+            function resetZoom() {{
+              scale = 1;
+              document.getElementById('graph-wrap').style.transform = 'scale(1)';
+            }}
+            mermaid.initialize({{
+              startOnLoad: true,
+              securityLevel: 'loose',
+              flowchart: {{ useMaxWidth: false, htmlLabels: true, curve: 'basis' }}
+            }});
+          </script>
+        </body>
+        </html>
+        """,
+        height=610,
+        scrolling=False,
+    )
+
+    # Tabular details with readable concept labels
+    with st.expander("View Concept & Relationship Table"):
+        t_col1, t_col2 = st.columns(2)
+        with t_col1:
+            st.markdown("**Identified Concepts:**")
+            for n in nodes:
+                st.write(f"• **{n.get('label')}** ({n.get('category', 'concept')})")
+        with t_col2:
+            st.markdown("**Relationships:**")
+            for e in edges:
+                src_label = clean_id_map.get(e.get("source"), (None, e.get("source", ""), None))[1]
+                tgt_label = clean_id_map.get(e.get("target"), (None, e.get("target", ""), None))[1]
+                rel_label = str(e.get("relationship", "")).replace("_", " ")
+                st.write(f"• **{src_label}** → *{rel_label}* → **{tgt_label}**")
 
 
 # ==================== VIEW 12: STUDY PLANNER (FEATURE 10) ====================
