@@ -43,8 +43,11 @@ Then, if useful, state the narrow part that is supported. Never fill missing
 parts with outside knowledge.
 
 Reply in the same language the user used, and default to English unless the user
-wrote in another language. Do not invent page numbers, quotes, citations,
-examples, or document content.
+wrote in another language. If the user asks to explain in more depth, simplify,
+or reformat a previous topic (e.g. "in 10 marks format", "bullet points",
+"summary"), organize ONLY the facts supported by the excerpts into that
+requested structure without adding outside knowledge. Do not invent page numbers,
+quotes, citations, examples, or document content.
 
 Return only valid JSON, with no Markdown fences, using this exact shape:
 {{"answer": "your answer", "evidence": [{{"source_id": 1, "quote": "an exact copied quote from the excerpt"}}]}}
@@ -280,8 +283,11 @@ def _is_followup_query(query):
         "samajh", "nhi", "nahi", "aur", "bata", "batao", "example", "examples",
         "why", "how", "its", "it", "that", "this", "these", "those", "above",
         "again", "simplify", "simpler", "short", "brief", "elaborated",
+        "marks", "mark", "marker", "markers", "format", "answer", "points",
+        "bullet", "bullets", "table", "hindi", "hinglish", "english",
+        "summary", "summarize", "diagram", "flowchart",
     }
-    if len(words) <= 6 and any(w in followup_markers for w in words):
+    if len(words) <= 8 and any(w in followup_markers for w in words):
         return True
     if len(words) <= 3:
         return True
@@ -289,12 +295,13 @@ def _is_followup_query(query):
 
 
 def _build_search_query(query, chat_history):
-    """Expand follow-up queries with the previous non-smalltalk topic from history."""
+    """Expand follow-up queries with the root non-smalltalk topic from history."""
     if not chat_history or not _is_followup_query(query):
         return query
 
     current_norm = " ".join(query.lower().split())
-    previous_topics = []
+    root_topic = None
+    last_non_smalltalk = None
     for msg in reversed(chat_history):
         if msg.get("role") != "user":
             continue
@@ -305,13 +312,16 @@ def _build_search_query(query, chat_history):
             continue
         if get_smalltalk_reply(content) is not None:
             continue
-        previous_topics.append(content)
-        if not _is_followup_query(content) or len(previous_topics) >= 2:
+        if last_non_smalltalk is None:
+            last_non_smalltalk = content
+        if not _is_followup_query(content):
+            root_topic = content
             break
 
-    if not previous_topics:
+    anchor = root_topic or last_non_smalltalk
+    if not anchor:
         return query
-    return f"{' '.join(reversed(previous_topics))} {query}"
+    return f"{anchor} {query}"
 
 
 def retrieve_relevant_docs(vectordb, query, k=RETRIEVAL_K, doc_filter=None):
