@@ -42,12 +42,14 @@ exactly: "I could not find this information in the uploaded document(s)."
 Then, if useful, state the narrow part that is supported. Never fill missing
 parts with outside knowledge.
 
-Reply in the same language the user used, and default to English unless the user
-wrote in another language. If the user asks to explain in more depth, simplify,
-or reformat a previous topic (e.g. "in 10 marks format", "bullet points",
-"summary"), organize ONLY the facts supported by the excerpts into that
-requested structure without adding outside knowledge. Do not invent page numbers,
-quotes, citations, examples, or document content.
+Language and Script Rules (CRITICAL):
+- If the user writes in English, reply in English.
+- If the user writes in Hinglish / Roman Hindi (Hindi words in English/Latin letters like "bhai detail mai smjha", "aur detail mai", "smjh nhi aya"), reply in Roman Hinglish using ONLY English/Latin letters (e.g. "Botnet ek aisa network hai..."). NEVER use Devanagari Hindi script (देवनागरी) unless the user themselves wrote in Devanagari script.
+
+Depth & Format Rules:
+- If the user asks to explain in more depth, simplify, or reformat a previous topic (e.g. "in 10 markers answer format", "more depth", "bullet points", "summary"), include ALL relevant details, sub-points, and examples found across the excerpts and organize ONLY those supported facts into the requested structure (e.g., Introduction, Detailed Points/Categories, Examples, Conclusion).
+- NEVER return "I could not find this information in the uploaded document(s)." if the excerpts contain relevant facts about the topic — only return that message when the topic itself is absent from the excerpts.
+- Do not invent page numbers, quotes, citations, examples, or document content.
 
 Return only valid JSON, with no Markdown fences, using this exact shape:
 {{"answer": "your answer", "evidence": [{{"source_id": 1, "quote": "an exact copied quote from the excerpt"}}]}}
@@ -76,10 +78,8 @@ restricted to the user's uploaded documents, so general-knowledge questions
 ("what is AI", "explain photosynthesis") are expected and welcome.
 
 Language rules (strict):
-- Reply in the SAME language the user wrote in. If the user asked in English,
-  answer fully in English.
-- NEVER reply in Hindi or Hinglish unless the user's own message is in Hindi or
-  Hinglish. Never mix Hindi words into an English answer.
+- Reply in the SAME language and script the user wrote in. If the user asked in English, answer fully in English.
+- If the user writes in Hinglish / Roman Hindi (Hindi words in English/Latin letters like "bhai smjha", "kya hai"), reply in Roman Hinglish using English letters ONLY — NEVER use Devanagari Hindi script unless the user themselves wrote in Devanagari script.
 
 Style rules:
 - Chat casually, like a smart friend on WhatsApp: short paragraphs, simple words,
@@ -321,7 +321,48 @@ def _build_search_query(query, chat_history):
     anchor = root_topic or last_non_smalltalk
     if not anchor:
         return query
-    return f"{anchor} {query}"
+    return anchor
+
+
+def _get_neighboring_docs(vectordb, chat_history, existing_docs, doc_filter=None, max_extra=6):
+    """For follow-up depth requests, include adjacent pages around previously cited pages."""
+    if not chat_history:
+        return existing_docs
+
+    cited_targets = []
+    for msg in reversed(chat_history):
+        if msg.get("role") == "assistant" and msg.get("source_details"):
+            for detail in msg["source_details"]:
+                src = detail.get("source")
+                page = detail.get("page")
+                if src and isinstance(page, int):
+                    cited_targets.append((os.path.basename(src.replace("\\", "/")), page))
+            if cited_targets:
+                break
+
+    if not cited_targets:
+        return existing_docs
+
+    seen = {
+        (os.path.basename(d.metadata.get("source", "").replace("\\", "/")), d.metadata.get("page"), d.page_content[:80])
+        for d in existing_docs
+    }
+    combined = list(existing_docs)
+    added = 0
+    for doc_name, base_page in cited_targets[:2]:
+        if doc_filter and os.path.basename(doc_filter).lower() != doc_name.lower():
+            continue
+        target_pages = {base_page - 1, base_page, base_page + 1, base_page + 2}
+        for chunk in vectordb.get_document_chunks(doc_name):
+            if chunk.metadata.get("page") in target_pages:
+                sig = (doc_name, chunk.metadata.get("page"), chunk.page_content[:80])
+                if sig not in seen:
+                    seen.add(sig)
+                    combined.append(chunk)
+                    added += 1
+                    if added >= max_extra:
+                        return combined
+    return combined
 
 
 def retrieve_relevant_docs(vectordb, query, k=RETRIEVAL_K, doc_filter=None):
@@ -431,9 +472,12 @@ def ask_question(query, chat_history=None, k=RETRIEVAL_K, doc_filter=None, usern
         return _answer_general(query, history_text, mode, chat_history=chat_history)
 
     try:
+        is_followup = _is_followup_query(query)
         search_query = _build_search_query(query, chat_history)
         vectordb = get_vectorstore(username=username)
         docs = retrieve_relevant_docs(vectordb, search_query, k=k, doc_filter=doc_filter)
+        if is_followup:
+            docs = _get_neighboring_docs(vectordb, chat_history, docs, doc_filter=doc_filter)
     except Exception as error:
         print(f"Vector database error: {error}")
         docs = []
