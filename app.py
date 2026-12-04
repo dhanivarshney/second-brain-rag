@@ -1088,12 +1088,15 @@ def render_knowledge_map():
     page_heading("Visual Concept Map", "Knowledge Map", "Extract important concepts and their interrelationships from your uploaded documents.")
 
     docs = get_available_documents()
-    c1, c2 = st.columns([1.5, 1.2])
+    c1, c2, c3 = st.columns([1.4, 1.1, 0.9])
     with c1:
         doc_choice = st.selectbox("Select Document:", ["All Documents"] + docs)
         doc_filter = None if doc_choice == "All Documents" else doc_choice
     with c2:
         topic_focus = st.text_input("Focus Topic (Optional):", placeholder="e.g. Cyber Crime, Network Attacks")
+    with c3:
+        layout_choice = st.selectbox("Flowchart Layout:", ["Left-to-Right (LR)", "Top-Down (TD)"], index=0)
+        flow_dir = "LR" if layout_choice.startswith("Left") else "TD"
 
     if st.button("Generate Concept Graph", type="primary"):
         with st.spinner("Extracting concepts and relationship ontology…"):
@@ -1116,13 +1119,13 @@ def render_knowledge_map():
 
     st.markdown(f"### 🌐 Extracted {len(nodes)} Concepts & {len(edges)} Relationships:")
 
-    # Build clean Mermaid diagram string with rounded nodes and zero SVG triangle fill bugs
+    # Build clean structured Mermaid flowchart (orthogonal edges, SVG text sizing, zero clipping)
     mermaid_lines = [
-        "%%{init: {'theme': 'base', 'themeVariables': {'darkMode': true, 'background': '#091224', 'primaryColor': '#13264d', 'primaryTextColor': '#f0f7ff', 'primaryBorderColor': '#70e5ff', 'lineColor': '#70e5ff', 'secondaryColor': '#162044', 'tertiaryColor': '#0d1a33', 'edgeLabelBackground': '#0b1428', 'fontFamily': 'Inter, Segoe UI, sans-serif'}, 'flowchart': {'curve': 'basis', 'nodeSpacing': 42, 'rankSpacing': 58, 'padding': 16}}}%%",
-        "flowchart TD",
-        "classDef root fill:#1b3b7a,stroke:#70e5ff,stroke-width:2.5px,color:#ffffff,rx:12,ry:12;",
-        "classDef branch fill:#14244f,stroke:#a78bfa,stroke-width:1.8px,color:#eef4ff,rx:10,ry:10;",
-        "classDef leaf fill:#0c1933,stroke:#5da9e9,stroke-width:1.3px,color:#dcecff,rx:8,ry:8;",
+        f"%%{{init: {{'theme': 'base', 'themeVariables': {{'darkMode': true, 'background': '#091224', 'primaryColor': '#13264d', 'primaryTextColor': '#f0f7ff', 'primaryBorderColor': '#70e5ff', 'lineColor': '#70e5ff', 'secondaryColor': '#162044', 'tertiaryColor': '#0d1a33', 'edgeLabelBackground': '#0b1428', 'fontFamily': 'Inter, Segoe UI, sans-serif', 'fontSize': '14px'}}, 'flowchart': {{'curve': 'stepAfter', 'nodeSpacing': 36, 'rankSpacing': 85, 'padding': 18, 'htmlLabels': false}}}}}}%%",
+        f"flowchart {flow_dir}",
+        "classDef root fill:#1b3b7a,stroke:#70e5ff,stroke-width:2.5px,color:#ffffff;",
+        "classDef branch fill:#14244f,stroke:#a78bfa,stroke-width:2px,color:#eef4ff;",
+        "classDef leaf fill:#0c1933,stroke:#5da9e9,stroke-width:1.4px,color:#dcecff;",
     ]
 
     clean_id_map = {}
@@ -1273,7 +1276,7 @@ def render_knowledge_map():
             mermaid.initialize({{
               startOnLoad: true,
               securityLevel: 'loose',
-              flowchart: {{ useMaxWidth: false, htmlLabels: true, curve: 'basis' }}
+              flowchart: {{ useMaxWidth: false, htmlLabels: false, curve: 'stepAfter' }}
             }});
           </script>
         </body>

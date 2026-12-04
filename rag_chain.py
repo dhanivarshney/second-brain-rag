@@ -840,30 +840,39 @@ def extract_concept_graph(doc_name=None, focus_topic=None):
     context, _ = format_docs(docs)
 
     prompt = f"""
-Analyze these document excerpts and extract a structured knowledge concept map (nodes and directed relationships).
+Analyze these document excerpts and build a CLEAN, STRUCTURED 3-LEVEL HIERARCHICAL FLOWCHART (a strict tree, NOT a tangled web).
+{f'Focus specifically on: {focus_topic}' if focus_topic else ''}
 
 Document Content:
 {context}
 
-Return a valid JSON object with:
+Strict Structure Rules:
+1. Exactly 1 "root" node (the main topic, id "c1").
+2. 3 to 4 "branch" nodes (major subtopics/categories), each connected ONLY from "c1".
+3. 2 to 3 "leaf" nodes per branch (key details/examples), each connected ONLY from its parent branch.
+4. Keep every node "label" concise (2 to 4 words max, no long parentheses).
+5. Keep every edge "relationship" short (1 to 2 words, e.g. "includes", "types", "uses", "causes", "mitigates").
+6. NO cycles, NO cross-links between branches/leaves — every non-root node must have exactly ONE parent so the flowchart is neat and readable.
+
+Return ONLY valid JSON:
 {{
   "nodes": [
-    {{"id": "c1", "label": "Concept Name", "category": "root|branch|leaf"}},
-    ... (between 8 to 15 key concepts)
+    {{"id": "c1", "label": "Main Topic", "category": "root"}},
+    {{"id": "c2", "label": "Subtopic One", "category": "branch"}},
+    {{"id": "c3", "label": "Key Detail", "category": "leaf"}}
   ],
   "edges": [
-    {{"source": "c1", "target": "c2", "relationship": "contains|causes|mitigates|type_of|uses"}},
-    ... (between 8 to 18 relationships)
+    {{"source": "c1", "target": "c2", "relationship": "includes"}},
+    {{"source": "c2", "target": "c3", "relationship": "uses"}}
   ]
 }}
-Return ONLY valid JSON.
 """
     try:
         client = get_llm()
         response = client.chat.completions.create(
             model=LLM_MODEL,
             messages=[
-                {"role": "system", "content": "You are an ontology and knowledge graph specialist. Output only valid JSON."},
+                {"role": "system", "content": "You are an information architect. Return a clean hierarchical tree flowchart as valid JSON only."},
                 {"role": "user", "content": prompt}
             ],
             temperature=0.1,
@@ -874,6 +883,21 @@ Return ONLY valid JSON.
             return {"nodes": [], "edges": [], "error": "Model returned empty output. Try again or narrow the focus topic."}
         data = json.loads(_clean_json_str(raw_content))
         if isinstance(data, dict) and data.get("nodes"):
+            # Enforce clean tree (max 1 parent per target, no self-loops) to avoid tangled crossings
+            node_rank = {"root": 0, "branch": 1, "leaf": 2}
+            cat_by_id = {n.get("id"): n.get("category", "branch") for n in data.get("nodes", []) if n.get("id")}
+            seen_targets = set()
+            clean_edges = []
+            for e in data.get("edges", []):
+                src, tgt = e.get("source"), e.get("target")
+                if not src or not tgt or src == tgt or tgt in seen_targets:
+                    continue
+                if src in cat_by_id and tgt in cat_by_id:
+                    if node_rank.get(cat_by_id[src], 1) < node_rank.get(cat_by_id[tgt], 2):
+                        seen_targets.add(tgt)
+                        clean_edges.append(e)
+            if clean_edges:
+                data["edges"] = clean_edges
             return data
         return {"nodes": [], "edges": [], "error": "No concept nodes returned by the model."}
     except Exception as e:
