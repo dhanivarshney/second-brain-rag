@@ -131,7 +131,8 @@ def _clean_json_str(raw):
 
 
 def _normalise_evidence(text):
-    return " ".join(text.split()).casefold()
+    cleaned = re.sub(r"[^\w\s]", " ", text.casefold())
+    return " ".join(cleaned.split())
 
 
 def format_docs(docs):
@@ -160,7 +161,7 @@ def is_greeting(query):
 # Small-talk patterns (English + Hinglish). Full-match only, so real questions
 # like "hello, explain SQL injection" are never swallowed by these.
 SMALLTALK_PATTERNS = [
-    ("greeting", r"(hi+|hey+|hello+|yo|hola|namaste|namaskar|good (morning|afternoon|evening)|hi there|hello there)( there| bhai| dost| friend| buddy| yaar| sir| maam| madam| ji)?"),
+    ("greeting", r"(hi+|hey+|hello+|yo|hola|namaste|namaskar|good (morning|afternoon|evening)|hi there|hello there|sun|suno|listen|arey|oye|bhai|bhai sun|sun bhai|sun na|suno na)( there| bhai| dost| friend| buddy| yaar| sir| maam| madam| ji)?"),
     ("how_are_you", r"(how (are|r) (you|u)( doing)?|how('s| is) it going|what'?s up|sup|kais[ae] (ho|hai|hain|he)( aap| tum| bhai| yaar| ji)?|kya haal( hai)?|kya chal raha( hai)?|sab (badhiya|theek)( hai)?)"),
     ("thanks", r"(thanks?|thank you|thanku|thank u|thx|ty|shukriya|dhanyavad|dhanyawad)( you| bhai| yaar| dost| ji| so much| a lot)?"),
     ("bye", r"(bye+|byebye|goodbye|see (you|ya)|alvida|ok bye|good night|gn|chalta (hu|hun))"),
@@ -241,6 +242,50 @@ def format_chat_history(chat_history):
     return "\n".join(parts)
 
 
+def _is_followup_query(query):
+    """Detect short or context-dependent follow-up questions."""
+    words = re.findall(r"[\w']+", query.lower())
+    if not words:
+        return False
+    followup_markers = {
+        "more", "depth", "detail", "details", "elaborate", "explain", "smjh",
+        "samajh", "nhi", "nahi", "aur", "bata", "batao", "example", "examples",
+        "why", "how", "its", "it", "that", "this", "these", "those", "above",
+        "again", "simplify", "simpler", "short", "brief", "elaborated",
+    }
+    if len(words) <= 6 and any(w in followup_markers for w in words):
+        return True
+    if len(words) <= 3:
+        return True
+    return False
+
+
+def _build_search_query(query, chat_history):
+    """Expand follow-up queries with the previous non-smalltalk topic from history."""
+    if not chat_history or not _is_followup_query(query):
+        return query
+
+    current_norm = " ".join(query.lower().split())
+    previous_topics = []
+    for msg in reversed(chat_history):
+        if msg.get("role") != "user":
+            continue
+        content = msg.get("content", "").strip()
+        if not content:
+            continue
+        if " ".join(content.lower().split()) == current_norm:
+            continue
+        if get_smalltalk_reply(content) is not None:
+            continue
+        previous_topics.append(content)
+        if not _is_followup_query(content) or len(previous_topics) >= 2:
+            break
+
+    if not previous_topics:
+        return query
+    return f"{' '.join(reversed(previous_topics))} {query}"
+
+
 def retrieve_relevant_docs(vectordb, query, k=RETRIEVAL_K, doc_filter=None):
     try:
         return vectordb.similarity_search(query, k=k, doc_filter=doc_filter)
@@ -281,7 +326,7 @@ def parse_grounded_response(raw_answer, source_by_id):
                     verified_evidence.append((source_id, quote))
 
         if not verified_evidence:
-            return answer, []
+            return NOT_FOUND_MESSAGE, []
 
         selected_docs = [source_by_id[source_id] for source_id, _ in dict.fromkeys(verified_evidence)]
         details = get_source_details(selected_docs)
@@ -294,15 +339,6 @@ def parse_grounded_response(raw_answer, source_by_id):
         return answer, details
     except Exception as err:
         print(f"Grounding parse fallback: {err}")
-        # If valid answer text is present, return it with available sources
-        cleaned = _clean_json_str(raw_answer)
-        try:
-            p = json.loads(cleaned)
-            ans = p.get("answer", "")
-            if ans and ans != NOT_FOUND_MESSAGE:
-                return ans, get_source_details(list(source_by_id.values())[:3])
-        except Exception:
-            pass
         return NOT_FOUND_MESSAGE, []
 
 
@@ -354,8 +390,9 @@ def ask_question(query, chat_history=None, k=RETRIEVAL_K, doc_filter=None, usern
         return _answer_general(query, history_text, mode)
 
     try:
+        search_query = _build_search_query(query, chat_history)
         vectordb = get_vectorstore(username=username)
-        docs = retrieve_relevant_docs(vectordb, query, k=k, doc_filter=doc_filter)
+        docs = retrieve_relevant_docs(vectordb, search_query, k=k, doc_filter=doc_filter)
     except Exception as error:
         print(f"Vector database error: {error}")
         docs = []
